@@ -1511,6 +1511,17 @@ def get_body_too_large_status() -> int:
     )
 
 
+def upstream_text_for_log(text: str) -> str:
+    """Upstream error text for a log line, or only its size when it may not be logged.
+
+    Below ``HEADROOM_STATE=full`` an upstream error body can echo request
+    content, so logs carry its length instead (see ``paths.logs_content``).
+    """
+    from headroom.paths import logs_content
+
+    return text if logs_content() else f"<{len(text)} chars withheld>"
+
+
 def safe_decode_for_logging(raw: bytes, *, max_bytes: int | None = None) -> str:
     """Decode bytes to a string for **log/diagnostic display only**.
 
@@ -2274,8 +2285,8 @@ def _strip_internal_headers(headers: dict[str, str]) -> dict[str, str]:
     """
     mode = get_strip_internal_headers_mode()
     if mode == "disabled":
-        # Always return a copy so callers can mutate without surprise.
-        return dict(headers)
+        # A copy without the Headroom credentials (NEVER_FORWARDED_HEADERS).
+        return strip_internal_headers(headers, mode=mode)
     from headroom.proxy.tenant_key import (
         DEFAULT_TENANT_KEY_HEADER,
         TENANT_KEY_HEADER_ENV_VAR,

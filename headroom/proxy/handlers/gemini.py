@@ -505,6 +505,9 @@ class GeminiHandlerMixin:
         if not isinstance(contents, list):
             # Malformed contents: nothing to compress, so forward the body as-is
             contents = []
+        from headroom.telemetry.session import record_images
+
+        record_images(contents, request_id)
 
         headers = dict(request.headers.items())
         headers.pop("host", None)
@@ -975,8 +978,15 @@ class GeminiHandlerMixin:
                 inject_tool=True,
                 inject_system_instructions=ccr_inject_system_instructions,
             )
-            optimized_messages, injected_funcs, was_injected = injector.process_request(
-                optimized_messages, native_function_declarations
+            from headroom.ccr.history_index import HistoryIndex
+
+            # Off the event loop: verifying a marker the store misses indexes
+            # the whole request's history.
+            optimized_messages, injected_funcs, was_injected = await asyncio.to_thread(
+                injector.process_request,
+                optimized_messages,
+                native_function_declarations,
+                history=HistoryIndex(messages),
             )
             if was_injected:
                 native_function_declarations = injected_funcs
@@ -1141,6 +1151,9 @@ class GeminiHandlerMixin:
                         native_function_declarations,
                         api_call_fn,
                         provider="google",
+                        # The normalized messages hold each content's text parts
+                        # newline-joined, as compressed; the raw body holds the rest.
+                        history=[messages, json.loads(original_body_bytes)],
                     )
                     continuation_error = final_resp_json.get("_headroom_continuation_error")
                     if isinstance(continuation_error, dict):
@@ -1346,6 +1359,9 @@ class GeminiHandlerMixin:
 
         model = body.get("model", "unknown")
         contents = request_payload.get("contents", [])
+        from headroom.telemetry.session import record_images
+
+        record_images(contents, request_id)
         headers = dict(request.headers.items())
         headers.pop("host", None)
         headers.pop("content-length", None)

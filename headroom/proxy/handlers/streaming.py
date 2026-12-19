@@ -557,6 +557,7 @@ class StreamingMixin:
         stream_state: dict[str, Any],
         request_id: str,
         serve_retrieval: bool = False,
+        history: Any = None,
     ) -> AsyncIterator[bytes]:
         """Execute withheld proxy tool calls and stream continuation rounds.
 
@@ -574,6 +575,8 @@ class StreamingMixin:
         round that retrieved alongside a client tool is continued without the
         unrun client calls, for the model to re-issue with the content in
         hand. That is what the buffered path does with the same round.
+        ``history`` is the client's original messages, which retrieval
+        falls back to when the store misses.
         """
         from headroom.ccr.tool_injection import CCR_TOOL_NAME
         from headroom.proxy.helpers import MAX_SSE_BUFFER_SIZE
@@ -702,7 +705,10 @@ class StreamingMixin:
                 )
             ccr_handler = getattr(self, "ccr_response_handler", None)
             if retrieval_calls and ccr_handler is not None:
-                retrieval_results = ccr_handler.serve_withheld_retrievals(retrieval_calls)
+                # Off the event loop: a store miss hashes the request's history.
+                retrieval_results = await asyncio.to_thread(
+                    ccr_handler.serve_withheld_retrievals, retrieval_calls, history=history
+                )
                 tool_results = [*tool_results, *retrieval_results]
                 logger.info(
                     f"[{request_id}] CCR: Served {len(retrieval_results)}/"
@@ -2056,6 +2062,7 @@ class StreamingMixin:
                             stream_state=stream_state,
                             request_id=request_id,
                             serve_retrieval=serve_ccr_retrieval,
+                            history=original_messages,
                         ):
                             guarded_frame = _client_frame(frame)
                             if guarded_frame:
@@ -2080,6 +2087,7 @@ class StreamingMixin:
                         stream_state=stream_state,
                         request_id=request_id,
                         serve_retrieval=serve_ccr_retrieval,
+                        history=original_messages,
                     ):
                         guarded_frame = _client_frame(frame)
                         if guarded_frame:
