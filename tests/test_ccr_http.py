@@ -13,6 +13,9 @@ from tests.test_ccr_files import output
 AUTH = {"x-headroom-proxy-token": "test-service-secret"}
 ALICE = {**AUTH, "x-headroom-user-id": "alice"}
 BOB = {**AUTH, "x-headroom-user-id": "bob"}
+_POSIX_CCR = pytest.mark.skipif(
+    os.name != "posix", reason="CCR files require POSIX directory permissions"
+)
 
 
 @pytest.fixture
@@ -59,6 +62,7 @@ def publish(client, headers, **kwargs):
     return match[1]
 
 
+@_POSIX_CCR
 @pytest.mark.parametrize("ip", ["127.0.0.1", "10.0.0.5"])
 def test_gateway_authorization(gateway, ip):
     with TestClient(app(), client=(ip, 5000)) as client:
@@ -109,6 +113,7 @@ def test_cloudflare_access_does_not_replace_gateway_token(gateway, monkeypatch, 
         assert client.get(url, headers=AUTH).status_code == 403
 
 
+@_POSIX_CCR
 def test_expiry_and_symlink(gateway: Path):
     with TestClient(app()) as client:
         url = publish(client, ALICE)
@@ -129,6 +134,7 @@ def test_configuration(gateway, monkeypatch):
         app()
 
 
+@_POSIX_CCR
 async def test_litellm_callback(gateway, caplog):
     import logging
     from types import SimpleNamespace
@@ -318,6 +324,7 @@ async def test_litellm_callback_never_uses_a_diff_retrieval_reference(gateway):
         assert data["messages"][0]["content"] == diff
 
 
+@_POSIX_CCR
 def test_prefix_replay_never_hands_one_user_another_users_link(gateway, monkeypatch):
     # The replay memo is keyed by tenant and credential, not by gateway user, so
     # it must never cache a tail carrying a link: Bob's earlier turn would reuse
@@ -354,6 +361,7 @@ def test_prefix_replay_never_hands_one_user_another_users_link(gateway, monkeypa
         assert client.get(match[1], headers=BOB).content == output().encode()
 
 
+@_POSIX_CCR
 def test_budget(gateway, monkeypatch):
     monkeypatch.setenv("HEADROOM_CCR_HTTP_MAX_BYTES", str(len(output().encode()) + 100))
     with TestClient(app()) as client:
@@ -363,6 +371,7 @@ def test_budget(gateway, monkeypatch):
         assert client.get(other, headers=BOB).content == output().encode()
 
 
+@_POSIX_CCR
 def test_usage_uses_authenticated_session_owner(gateway):
     with TestClient(app(), client=("127.0.0.1", 5000)) as client:
         publish(client, ALICE, session_id="relay")
@@ -371,6 +380,7 @@ def test_usage_uses_authenticated_session_owner(gateway):
             assert client.post("/v1/usage", headers=headers, json=body).status_code == status
 
 
+@_POSIX_CCR
 async def test_preview_and_publication_use_gateway_names(tmp_path: Path):
     # The hint must carry the handle a GET resolves, the manifest the disk key
     # that pins it, and a replayed turn must yield the same working URL.
