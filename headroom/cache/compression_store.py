@@ -628,12 +628,17 @@ class CompressionStore:
         self,
         hash_key: str,
         query: str | None = None,
+        *,
+        record: bool = True,
     ) -> CompressionEntry | None:
         """Retrieve original content by hash.
 
         Args:
             hash_key: Hash key returned by store().
             query: Optional query for feedback tracking.
+            record: False for a read nobody asked for. It is not counted or
+                logged as a retrieval, and the compression feedback does not
+                learn from it.
 
         Returns:
             CompressionEntry if found and not expired, None otherwise.
@@ -649,6 +654,9 @@ class CompressionStore:
                 # CRITICAL FIX: Track stale heap entry
                 self._mark_heap_entries_stale()
                 return None
+
+            if not record:
+                return replace(entry, search_queries=list(entry.search_queries))
 
             # Track access for feedback
             entry.record_access(query)
@@ -1717,6 +1725,11 @@ def _create_default_ccr_backend() -> CompressionStoreBackend | None:
     from ..paths import persistence_allowed, process_is_stateless
 
     refuse_shared_store_when_stateless(process_is_stateless())
+
+    from ..ccr.context_mode import ContextBackend, context_mode
+
+    if context_mode():
+        return ContextBackend()
 
     backend_type = (os.environ.get("HEADROOM_CCR_BACKEND") or "").strip().lower()
     session_store = os.environ.get("HEADROOM_COMPRESS_SESSION_STORE", "").strip()
