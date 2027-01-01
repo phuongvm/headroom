@@ -105,3 +105,63 @@ def test_cf_access_missing_jwt_rejected(monkeypatch: pytest.MonkeyPatch) -> None
     )
     cidrs = load_trusted_dashboard_client_cidrs()
     assert _request_can_view_dashboard_metadata(req, cidrs) is False
+
+
+def test_security_gate_allows_cf_access_browser_subresources_and_blocks_foreign_origin_and_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+    from headroom.proxy.models import ProxyConfig
+    from headroom.proxy.server import create_app
+
+    monkeypatch.setenv("HEADROOM_PROXY_TRUSTED_GATEWAY_CIDRS", "172.16.0.0/12")
+    monkeypatch.setenv("HEADROOM_PROXY_TRUSTED_HOSTS", "headroom.ptdev.vip")
+    monkeypatch.setenv("HEADROOM_PROXY_TOKEN", "test-token-123")
+    monkeypatch.delenv("HEADROOM_WS_ORIGINS", raising=False)
+    monkeypatch.delenv("HEADROOM_CORS_ORIGINS", raising=False)
+
+    app = create_app(
+        ProxyConfig(
+            host="0.0.0.0",
+            proxy_token="test-token-123",
+            optimize=False,
+            cache_enabled=False,
+            rate_limit_enabled=False,
+            cost_tracking_enabled=False,
+            log_requests=False,
+        )
+    )
+    client = TestClient(app, base_url="https://headroom.ptdev.vip", client=("172.20.0.1", 54321))
+    cf_headers = {
+        "cf-access-authenticated-user-email": "vmphuongit@gmail.com",
+        "cf-access-jwt-assertion": "valid.jwt.token",
+    }
+
+    # Same-origin XHR from /dashboard (browser provenance without Origin) passes both Step 0 & Step 1
+    stats_res = client.get(
+        "/stats",
+        headers={
+            **cf_headers,
+            "Sec-Fetch-Site": "same-origin",
+            "Sec-Fetch-Mode": "cors",
+            "Referer": "https://headroom.ptdev.vip/dashboard",
+        },
+    )
+    assert stats_res.status_code == 200
+    assert "recent_requests" in stats_res.json()
+
+    # Cross-origin browser request through the gateway is still refused with 403 at Step 0
+    csrf_res = client.post(
+        "/v1/messages",
+        content='{"model":"claude-sonnet-4-6","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}',
+        headers={
+            **cf_headers,
+            "Content-Type": "text/plain",
+            "Origin": "https://evil.attacker.com",
+        },
+    )
+    assert csrf_res.status_code == 403
+
+    # Loopback-only admin/debug endpoints remain 404 even to CF-authenticated gateway peers
+    admin_res = client.get("/debug/tasks", headers=cf_headers)
+    assert admin_res.status_code == 404
